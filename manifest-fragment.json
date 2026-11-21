@@ -1,0 +1,14 @@
+{
+    "kaleidoscope": {
+        "context_name": "Kaleidoscope",
+        "menu_name": {
+            "appmenu.kaleidoscope": {
+                "en": "Kaleidoscope",
+                "en-tts": "Kaleidoscope",
+                "fr": "Kaleidoscope",
+                "ja": "Kaleidoscope",
+                "zh": "Kaleidoscope"
+            }
+        }
+    }
+}
