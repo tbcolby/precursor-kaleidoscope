@@ -20,7 +20,7 @@ Every screen leaves with Backspace or F4 (the `∴` menu key belongs to the OS).
 
 | Screen | Keys |
 |--------|------|
-| Menu | Up/Down choose a field, Left/Right change folds, pieces or pattern, Enter on Look inside / Shake it / Gallery, Backspace/F4 leave the app |
+| Menu | Up/Down choose a field, Left/Right change folds, pieces or pattern, Enter on a number or Look inside shows it, Enter on Shake it / Gallery, Backspace/F4 leave the app |
 | Pattern | Up/Down folds, Left/Right next pattern, Space, R or F1 shake, Enter/Backspace/F4 back to the menu |
 | Gallery | Up/Down choose (wraps round), Enter show, Left/Backspace/F4 back |
 

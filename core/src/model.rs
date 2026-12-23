@@ -162,13 +162,13 @@ impl Model {
                 }
             }
             Key::Enter => match field {
-                Field::Generate => self.screen = Screen::Viewing,
+                // Enter on a number looks inside too: a row that ignores Enter feels broken.
+                Field::Generate | Field::Folds | Field::Shapes | Field::Seed => self.screen = Screen::Viewing,
                 Field::Random => {
                     self.screen = Screen::Viewing;
                     return Outcome::NewSeed;
                 }
                 Field::Gallery => self.screen = Screen::Gallery,
-                _ => {}
             },
             k if k.is_back() => return Outcome::Leave,
             _ => {}
@@ -236,6 +236,16 @@ mod tests {
         assert_eq!(m.on_key(Key::Backspace), Outcome::Stay);
         assert_eq!(m.screen, Screen::Menu);
         assert_eq!(m.on_key(Key::F(4)), Outcome::Leave);
+    }
+
+    #[test]
+    fn enter_does_something_on_every_menu_row() {
+        for row in 0..FIELDS.len() {
+            let mut m = Model::new();
+            m.menu.selected = row;
+            m.on_key(Key::Enter);
+            assert_ne!(m.screen, Screen::Menu, "row {row}");
+        }
     }
 
     #[test]
