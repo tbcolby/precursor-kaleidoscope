@@ -94,20 +94,20 @@ impl Model {
 
     pub fn menu_labels(&self) -> Vec<String> {
         vec![
-            format!("Folds: < {} >", self.folds),
-            format!("Shapes: < {} >", self.shapes),
-            format!("Seed: < {} >", self.seed),
-            "[ Generate ]".to_string(),
-            "[ Random pattern ]".to_string(),
-            "[ Gallery ]".to_string(),
+            format!("Folds: {}", self.folds),
+            format!("Pieces: {}", self.shapes),
+            format!("Pattern: {}", self.seed),
+            "Look inside".to_string(),
+            "Shake it".to_string(),
+            "Gallery".to_string(),
         ]
     }
 
     pub fn gallery_labels(&self) -> Vec<String> {
-        PRESETS.iter().map(|p| format!("{} ({}-fold, {} shapes)", p.name, p.folds, p.shapes)).collect()
+        PRESETS.iter().map(|p| p.name.to_string()).collect()
     }
 
-    pub fn title(&self) -> String { format!("{}-fold {} shapes #{}", self.folds, self.shapes, self.seed) }
+    pub fn title(&self) -> String { format!("{} folds, {} pieces · #{}", self.folds, self.shapes, self.seed) }
 
     /// Use a fresh seed (from the TRNG) and regenerate.
     pub fn reseed(&mut self, seed: u32) { self.seed = seed; }
@@ -122,14 +122,14 @@ impl Model {
                 Key::Down => self.adjust_folds(-1),
                 Key::Right => self.seed = self.seed.wrapping_add(1),
                 Key::Left => self.seed = self.seed.wrapping_sub(1),
-                Key::F(1) | Key::Char('r') | Key::Char('R') => return Outcome::NewSeed,
+                Key::Char(' ') | Key::F(1) | Key::Char('r') | Key::Char('R') => return Outcome::NewSeed,
                 Key::Enter => self.screen = Screen::Menu,
                 k if k.is_back() => self.screen = Screen::Menu,
                 _ => {}
             },
             Screen::Gallery => match key {
-                Key::Up => self.gallery.step(-1, PRESETS.len(), self.visible),
-                Key::Down => self.gallery.step(1, PRESETS.len(), self.visible),
+                Key::Up => self.gallery.step_wrapping(-1, PRESETS.len(), self.visible),
+                Key::Down => self.gallery.step_wrapping(1, PRESETS.len(), self.visible),
                 Key::Enter => {
                     let p = &PRESETS[self.gallery.selected];
                     self.folds = p.folds;
@@ -179,12 +179,23 @@ impl Model {
     /// Segments for the current settings in a `w` x `h` area (origin at its
     /// top-left), cached until a setting or the size changes.
     pub fn figure(&mut self, w: i32, h: i32) -> &[Seg] {
-        let key = (self.folds, self.shapes, self.seed, w, h);
+        // the gallery shows the highlighted preset
+        let (folds, shapes, seed) = match self.screen {
+            Screen::Gallery => {
+                let p = &PRESETS[self.gallery.selected];
+                (p.folds, p.shapes, p.seed)
+            }
+            _ => (self.folds, self.shapes, self.seed),
+        };
+        let key = (folds, shapes, seed, w, h);
         if self.cache.as_ref().map(|c| c.0) != Some(key) {
             let center = (w / 2, h / 2);
             let radius = (w.min(h) / 2 - 4).max(8);
-            let seed = mirror::generate_seed(self.seed, center, radius, self.shapes, self.folds);
-            self.cache = Some((key, mirror::kaleidoscope(&seed, center, self.folds)));
+            let wedge = mirror::generate_seed(seed, (0, 0), radius, shapes, folds);
+            // a quarter turn, so a mirror stands upright and odd folds look level
+            let up = |p: mirror::Pt| (center.0 + p.1, center.1 - p.0);
+            let segs = mirror::kaleidoscope(&wedge, (0, 0), folds);
+            self.cache = Some((key, segs.into_iter().map(|(a, b)| (up(a), up(b))).filter(|s| s.0 != s.1).collect()));
         }
         &self.cache.as_ref().expect("just filled").1
     }
@@ -268,7 +279,8 @@ mod tests {
         let mut m = Model::new();
         let (w, h) = (336, 440);
         let segs = m.figure(w, h).to_vec();
-        assert_eq!(segs.len(), 12 * 12);
+        assert!(segs.len() > 24 * 12);
+        assert!(segs.iter().any(|s| s.0 == (168, 220 - 164)), "a point straight up at the rim");
         for (a, b) in segs {
             for p in [a, b] {
                 assert!(p.0 >= 0 && p.0 < w && p.1 >= 0 && p.1 < h, "{p:?}");

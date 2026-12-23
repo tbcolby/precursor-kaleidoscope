@@ -33,7 +33,7 @@ impl App {
             Outcome::Leave => return Action::Leave,
             Outcome::NewSeed => match self.trng.try_u32() {
                 Ok(s) => self.model.reseed(s),
-                Err(_) => self.status = "TRNG unavailable: seed unchanged".to_string(),
+                Err(_) => self.status = "No random numbers just now: same pattern.".to_string(),
             },
             Outcome::Stay => {}
         }
@@ -57,43 +57,56 @@ impl App {
 
     fn draw_menu(&mut self) {
         let top = self.screen.header("Kaleidoscope");
-        let bottom = self.screen.footer("↑↓ field · ←→ change · ⏎ select · ⌫ back");
-        let line = self.screen.line_height(GlyphStyle::Small);
-        let note = if self.status.is_empty() { "Random uses the hardware TRNG for the seed." } else { &self.status };
-        self.screen.text(bottom - line, GlyphStyle::Small, note);
+        let bottom = self.screen.footer("↑↓ choose · ←→ change · ⏎ go · Backspace leave");
         let labels = self.model.menu_labels();
-        let rows = self.screen.list(top, bottom - line, &labels, &self.model.menu);
+        let end = self.list_bottom(top, bottom, labels.len());
+        let rows = self.screen.list(top, end, &labels, &self.model.menu);
         self.model.set_visible(rows);
+        self.draw_figure(end + 6, bottom);
+        if !self.status.is_empty() {
+            self.screen.text(end + 4, GlyphStyle::Small, &self.status);
+        }
     }
 
     fn draw_gallery(&mut self) {
         let top = self.screen.header("Gallery");
-        let bottom = self.screen.footer("↑↓ browse · ⏎ show · ⌫ back");
+        let bottom = self.screen.footer("↑↓ choose · ⏎ show · Backspace back");
         let labels = self.model.gallery_labels();
-        let rows = self.screen.list(top, bottom, &labels, &self.model.gallery);
+        let end = self.list_bottom(top, bottom, labels.len());
+        let rows = self.screen.list(top, end, &labels, &self.model.gallery);
         self.model.set_visible(rows);
+        self.draw_figure(end + 6, bottom);
     }
 
     fn draw_viewing(&mut self) {
-        let size = self.screen.size();
-        let w = size.x as i32;
-        // Same geometry as Screen::header / Screen::footer.
-        let top = self.screen.line_height(GlyphStyle::Bold) + 8;
-        let bottom = size.y - self.screen.line_height(GlyphStyle::Small) - 6;
-        let h = (bottom - top).max(1) as i32;
-        let dy = top as i32;
+        let ((_, top), (_, bottom)) = self.screen.content_area();
+        self.draw_figure(top as isize, bottom as isize);
+        self.screen.header(&self.model.title());
+        let hint = if self.status.is_empty() {
+            "↑↓ folds · ←→ turn · Space shake · Backspace"
+        } else {
+            &self.status
+        };
+        self.screen.footer(hint);
+    }
+
+    /// Lists take the rows they need, and the pattern gets the rest.
+    fn list_bottom(&self, top: isize, bottom: isize, rows: usize) -> isize {
+        (top + rows as isize * (self.screen.line_height(GlyphStyle::Regular) + 4)).min(bottom)
+    }
+
+    /// The current pattern, fitted between rows `top` and `bottom`.
+    fn draw_figure(&mut self, top: isize, bottom: isize) {
+        let w = self.screen.size().x as i32;
+        let (dy, h) = (top as i32, (bottom - top) as i32);
+        if h < 60 {
+            return;
+        }
         let segs = self.model.figure(w, h);
         self.screen.lines(
             segs.iter().map(|&((x0, y0), (x1, y1))| ((x0, y0 + dy), (x1, y1 + dy))),
             ((0, dy), (w - 1, dy + h - 1)),
             1,
         );
-        self.screen.header(&self.model.title());
-        let hint = if self.status.is_empty() {
-            "↑↓ folds · ←→ seed · R random · ⌫ back"
-        } else {
-            &self.status
-        };
-        self.screen.footer(hint);
     }
 }

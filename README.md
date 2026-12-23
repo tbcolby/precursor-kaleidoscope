@@ -1,16 +1,17 @@
 # Kaleidoscope
 
-A kaleidoscope pattern generator for the [Precursor](https://precursor.dev) handheld: random line seeds in one wedge, repeated with N-fold rotation and mirror symmetry on the 1-bit display.
+A kaleidoscope pattern generator for the [Precursor](https://precursor.dev) handheld: random pieces of glass in one wedge, repeated with N-fold rotation and mirror symmetry on the 1-bit display.
 
 Version 0.2. Not yet run on Renode or hardware: `capture.py` is written but unrun.
 
 ## Features
 
-- 3 to 16 folds. Seeds are drawn inside half a sector (the wedge between two neighbouring mirror axes), and the dihedral group then fills the circle: `folds` rotations, each also applied to the mirror image. Angles come from `fixed::step_angle`, so there is no seam for any fold count.
-- 3 to 40 seed segments, deterministic for a given numeric seed (`entropy::SimRng`), so a pattern can be reproduced from its fold count, shape count and seed.
-- Random pattern: the seed comes from the hardware TRNG, fetched only when you ask (menu entry or R in the viewer).
+- 3 to 16 folds. Pieces are drawn inside half a sector (the wedge between two neighbouring mirror axes), and the dihedral group then fills the circle: `folds` rotations, each also applied to the mirror image. Angles come from `fixed::step_angle`, so there is no seam for any fold count.
+- 3 to 40 pieces: kites (some shaded), petals and splinters, most of them standing on a mirror so that the reflection closes them up. Two reach the rim, so every pattern fills its circle. The pattern is deterministic for a given numeric seed (`entropy::SimRng`), so a pattern can be reproduced from its folds, pieces and number.
+- The menu and the gallery show the pattern, small, as you change it.
+- Shake it: the pattern number comes from the hardware TRNG, fetched only when you ask (menu entry, or Space or R in the viewer).
 - Ten presets in a gallery (Snowflake, Crystal, Mandala, Butterfly, Star Burst, Web, Cathedral, Quilt, Frost, Chaos).
-- In the viewer, Up/Down change the fold count, Left/Right step the seed and R rolls a new random seed, without going back to the menu.
+- In the viewer, Up/Down change the fold count, Left/Right step to the next pattern number and Space shakes up a new one, without going back to the menu.
 - Sized to the canvas and drawn as batched line segments clipped to the content area.
 
 ## Keys
@@ -19,9 +20,9 @@ Every screen leaves with Backspace or F4 (the `∴` menu key belongs to the OS).
 
 | Screen | Keys |
 |--------|------|
-| Menu | Up/Down choose a field, Left/Right change folds, shapes or seed, Enter on Generate / Random pattern / Gallery, Backspace/F4 leave the app |
-| Pattern | Up/Down folds, Left/Right seed, R or F1 random seed, Enter/Backspace/F4 back to the menu |
-| Gallery | Up/Down browse, Enter show, Left/Backspace/F4 back |
+| Menu | Up/Down choose a field, Left/Right change folds, pieces or pattern, Enter on Look inside / Shake it / Gallery, Backspace/F4 leave the app |
+| Pattern | Up/Down folds, Left/Right next pattern, Space, R or F1 shake, Enter/Backspace/F4 back to the menu |
+| Gallery | Up/Down choose (wraps round), Enter show, Left/Backspace/F4 back |
 
 ## Storage
 
@@ -30,12 +31,17 @@ Nothing is saved.
 ## Layout
 
 ```
-core/          kaleidoscope-core: wedge seeds, rotate + mirror symmetry, state machine (13 tests)
+core/          kaleidoscope-core: wedge seeds, rotate + mirror symmetry, state machine (14 tests)
 src/main.rs    registration and message routing (no pump: nothing animates)
 src/app.rs     keys -> core, TRNG seed on request, drawing
 ```
 
 Building: `bin/integrate --xous-root <xous-core> --grade <this repo>` from [xous-dev-toolkit](https://github.com/tbcolby/xous-dev-toolkit). Host tests: `cd core && cargo test`. Manifest: `manifest-fragment.json`, key `kaleidoscope` (GAM app name `gam::APP_NAME_KALEIDOSCOPE`).
+
+## Fixed in the December 2026 playtest
+
+- Patterns were loose sticks that never joined up, often leaving the outer part of the circle or one side empty. Pieces now stand on the mirrors and close into shapes; a test checks 240 patterns reach the rim.
+- Patterns with an odd number of folds lay on their side; a mirror now stands upright.
 
 ## Fixed from the 0.1 audit
 
@@ -51,9 +57,8 @@ Building: `bin/integrate --xous-root <xous-core> --grade <this repo>` from [xous
 
 ## Limitations
 
-- Seeds are plain line segments; there are no arcs, polylines or filled shapes.
-- All segments are drawn 1 px wide; at 40 shapes and 16 folds that is 1,280 segments.
-- Presets use the numeric seed of the original app, but the generator changed, so presets look different from 0.1.
+- All segments are drawn 1 px wide; at 40 pieces and 16 folds that is up to about 8,000 short segments, which will take a moment on a device. The gallery patterns have 300 to 2,500.
+- Presets use the numeric seed of the original app, but the generator changed, so presets look different from earlier versions.
 
 ## Author
 
