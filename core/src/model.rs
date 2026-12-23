@@ -75,7 +75,7 @@ pub const ON_SHELF: usize = SHELF.len() + 1;
 pub const SHELF_COLUMNS: usize = 3;
 
 /// Frames without a key before the words go, and before the glass comes to rest.
-const QUIET: u32 = 40;
+const QUIET: u32 = 24;
 const REST: u32 = 3000;
 /// Time steps for one press of an arrow, and what a shake adds to the first frames.
 const BY_HAND: u32 = 6;

@@ -9,7 +9,7 @@ A kaleidoscope for [Precursor](https://precursor.dev). It opens on today's patte
 - **Parity.** A dot is dark where an odd number of pieces cover it, so overlapping glass turns light again. Each edge flips one bit in every row it crosses, and one sweep along the rows fills all the shapes together. Some pieces are tinted with fine lines.
 - Points are in 1/16 pixels, and all arithmetic is integer.
 - Only pixels that changed are painted. In the emulator a frame takes about 200 ms of work, a completely new pattern about 300.
-- The words along the bottom go after 40 frames without a key. After 3,000 frames the glass comes to rest to save the battery; any key wakes it.
+- The words along the bottom go after 24 frames without a key. After 3,000 frames the glass comes to rest to save the battery; any key wakes it.
 - The pump runs only while the app is in front and the glass moves.
 
 ## Keys
