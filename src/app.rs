@@ -40,7 +40,7 @@ pub struct App {
 fn today() -> Option<(i32, u32, u32)> {
     let ms = llio::LocalTime::new().get_local_time_ms()?;
     let d = Date::from_epoch_ms(ms);
-    Some((d.year as i32, d.month as u32, d.day as u32))
+    Some((d.year, d.month as u32, d.day as u32))
 }
 
 impl App {
