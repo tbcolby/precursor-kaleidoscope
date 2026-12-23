@@ -4,6 +4,7 @@
 //! * [`glass`]: the pieces, how they tumble, and the mirrors.
 //! * [`model`]: which pattern is shown, and what the keys do.
 
+pub mod calm;
 pub mod glass;
 pub mod model;
 pub mod raster;

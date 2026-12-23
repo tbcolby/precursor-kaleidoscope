@@ -4,6 +4,7 @@
 use gam::menu::Point;
 use gam::{GlyphStyle, PixelColor};
 use kaleidoscope_core::glass::Mirrors;
+use kaleidoscope_core::calm::Calm;
 use kaleidoscope_core::model::{Model, Outcome, View, ON_SHELF, SHELF_COLUMNS};
 use kaleidoscope_core::raster::Raster;
 use precursor_appkit::date::Date;
@@ -32,6 +33,10 @@ pub struct App {
     /// The picture as it is on the screen, and how many rows of it.
     shown: Raster,
     shown_rows: isize,
+    clock: ticktimer_server::Ticktimer,
+    calm: Calm,
+    /// A picture waits because showing it now would flash.
+    waiting: bool,
     /// The patterns on the shelf, drawn once.
     shelf: Vec<Raster>,
     status: &'static str,
@@ -47,17 +52,19 @@ impl App {
     pub fn new(screen: Screen, trng: Trng) -> Self {
         let size = screen.size();
         let picture = Raster::new(size.x as usize, size.y as usize);
-        Self { screen, trng, model: Model::new(today()), picture, shown: Raster::default(), shown_rows: 0, shelf: Vec::new(), status: "" }
+        Self { screen, trng, model: Model::new(today()), picture, shown: Raster::default(), shown_rows: 0, clock: ticktimer_server::Ticktimer::new().unwrap(), calm: Calm::default(), waiting: false, shelf: Vec::new(), status: "" }
     }
 
     pub fn screen(&self) -> &Screen { &self.screen }
 
     /// The pump runs only while the glass moves.
-    pub fn animating(&self) -> bool { self.model.animating() }
+    pub fn animating(&self) -> bool { self.waiting || self.model.animating() }
 
     pub fn on_tick(&mut self) {
         if self.animating() {
-            self.model.tick();
+            if self.model.animating() {
+                self.model.tick();
+            }
             self.draw_changes();
         }
     }
@@ -87,6 +94,16 @@ impl App {
         self.screen.flush();
     }
 
+    /// Work out the picture. If it would make the screen flash, the last one stays for now.
+    fn render(&mut self) {
+        self.model.render(&mut self.picture);
+        let first = self.shown.width() != self.picture.width();
+        self.waiting = !self.calm.allow(&self.picture, self.clock.elapsed_ms()) && !first;
+        if self.waiting {
+            self.picture.clone_from(&self.shown);
+        }
+    }
+
     /// Rows of the picture that can be seen.
     fn rows(&self) -> isize { self.screen.size().y - if self.model.words() { WORDS } else { 0 } }
 
@@ -95,7 +112,7 @@ impl App {
         if self.rows() != self.shown_rows {
             return self.draw();
         }
-        self.model.render(&mut self.picture);
+        self.render();
         for y in 0..(self.shown_rows as usize).min(self.picture.height()) {
             let run = |(x, n): (usize, usize)| {
                 (Point::new(x as isize, y as isize), Point::new((x + n) as isize - 1, y as isize))
@@ -119,7 +136,7 @@ impl App {
     }
 
     fn draw_looking(&mut self) {
-        self.model.render(&mut self.picture);
+        self.render();
         let size = self.screen.size();
         let top = self.rows();
         self.put(&self.picture, Point::new(0, 0), top as usize);
