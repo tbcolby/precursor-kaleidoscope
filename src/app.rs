@@ -29,6 +29,9 @@ pub struct App {
     trng: Trng,
     model: Model,
     picture: Raster,
+    /// The picture as it is on the screen, and how many rows of it.
+    shown: Raster,
+    shown_rows: isize,
     /// The patterns on the shelf, drawn once.
     shelf: Vec<Raster>,
     status: &'static str,
@@ -44,7 +47,7 @@ impl App {
     pub fn new(screen: Screen, trng: Trng) -> Self {
         let size = screen.size();
         let picture = Raster::new(size.x as usize, size.y as usize);
-        Self { screen, trng, model: Model::new(today()), picture, shelf: Vec::new(), status: "" }
+        Self { screen, trng, model: Model::new(today()), picture, shown: Raster::default(), shown_rows: 0, shelf: Vec::new(), status: "" }
     }
 
     pub fn screen(&self) -> &Screen { &self.screen }
@@ -55,7 +58,7 @@ impl App {
     pub fn on_tick(&mut self) {
         if self.animating() {
             self.model.tick();
-            self.draw();
+            self.draw_changes();
         }
     }
 
@@ -76,11 +79,33 @@ impl App {
 
     pub fn draw(&mut self) {
         self.screen.clear();
+        self.shown_rows = 0;
         match self.model.view {
             View::Looking => self.draw_looking(),
             View::Shelf => self.draw_shelf(),
         }
         self.screen.flush();
+    }
+
+    /// Rows of the picture that can be seen.
+    fn rows(&self) -> isize { self.screen.size().y - if self.model.words() { WORDS } else { 0 } }
+
+    /// The next frame: only what is different from the last one.
+    fn draw_changes(&mut self) {
+        if self.rows() != self.shown_rows {
+            return self.draw();
+        }
+        self.model.render(&mut self.picture);
+        for y in 0..(self.shown_rows as usize).min(self.picture.height()) {
+            let run = |(x, n): (usize, usize)| {
+                (Point::new(x as isize, y as isize), Point::new((x + n) as isize - 1, y as isize))
+            };
+            for (dark, ink) in [(false, PixelColor::Light), (true, PixelColor::Dark)] {
+                self.screen.fill_rects(self.picture.new_runs(&self.shown, y, dark).map(run), ink);
+            }
+        }
+        self.screen.flush();
+        self.shown.clone_from(&self.picture);
     }
 
     fn put(&self, r: &Raster, at: Point, rows: usize) {
@@ -96,11 +121,13 @@ impl App {
     fn draw_looking(&mut self) {
         self.model.render(&mut self.picture);
         let size = self.screen.size();
-        if !self.model.words() {
-            return self.put(&self.picture, Point::new(0, 0), size.y as usize);
-        }
-        let top = size.y - WORDS;
+        let top = self.rows();
         self.put(&self.picture, Point::new(0, 0), top as usize);
+        self.shown.clone_from(&self.picture);
+        self.shown_rows = top;
+        if !self.model.words() {
+            return;
+        }
         self.screen.line(Point::new(0, top), Point::new(size.x - 1, top));
         let line = |y: isize, style, text: &str| {
             self.screen.text_in(Point::new(MARGIN, top + y), Point::new(size.x - MARGIN, top + y + 18), style, text);
