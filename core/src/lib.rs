@@ -1,9 +1,12 @@
-//! Kaleidoscope patterns with no Xous dependencies.
+//! A kaleidoscope with no Xous dependencies.
 //!
-//! * [`mirror`]: wedge seed generation and dihedral (rotate + mirror) symmetry.
-//! * [`model`]: menu / viewer / gallery state machine driven by decoded keys.
+//! * [`raster`]: a one-bit picture filled by parity.
+//! * [`glass`]: the pieces, how they tumble, and the mirrors.
+//! * [`model`]: which pattern is shown, and what the keys do.
 
-pub mod mirror;
+pub mod glass;
 pub mod model;
+pub mod raster;
 
-pub use model::{Model, Outcome, Screen};
+#[cfg(test)]
+mod tests;

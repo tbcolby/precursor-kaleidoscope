@@ -1,14 +1,14 @@
 #![cfg_attr(target_os = "none", no_std)]
 #![cfg_attr(target_os = "none", no_main)]
 
-//! Kaleidoscope for Precursor. Seed generation and symmetry live in
-//! `kaleidoscope-core` (host-tested). This file routes messages; nothing
-//! animates, so there is no pump: the app is idle between key presses.
+//! Kaleidoscope for Precursor. The glass and the mirrors live in
+//! `kaleidoscope-core` (host-tested). This file routes messages
+//! and runs the pump that turns the tube.
 
 mod app;
 
 use num_traits::{FromPrimitive, ToPrimitive};
-use precursor_appkit::{app as kit, keys, rng};
+use precursor_appkit::{app as kit, keys, pump, rng};
 
 /// xous-names server name. Any unique string; NOT the GAM app name.
 const SERVER_NAME: &str = "_Kaleidoscope_";
@@ -18,6 +18,7 @@ pub(crate) enum AppOp {
     Redraw = 0,
     Rawkeys,
     FocusChange,
+    Tick,
     Quit,
 }
 
@@ -29,7 +30,7 @@ fn main() -> ! {
     let xns = xous_names::XousNames::new().unwrap();
     let sid = xns.register_name(SERVER_NAME, None).expect("can't register server");
 
-    // GAM app name comes from apps/manifest.json key "kaleidoscope".
+    // GAM app name comes from the apps/manifest.json key "kaleidoscope".
     let reg = kit::register(
         &xns,
         sid,
@@ -43,8 +44,10 @@ fn main() -> ! {
         },
     );
 
-    let trng = rng::Trng::new(&xns).expect("can't connect to TRNG");
+    let pump = pump::Pump::spawn(xous::connect(sid).unwrap(), AppOp::Tick.to_usize().unwrap(), app::FRAME_MS);
+    let trng = rng::Trng::new(&xns).expect("TRNG unavailable");
     let mut app = app::App::new(reg.screen.buffered(), trng);
+    let mut foreground = true;
 
     loop {
         let msg = xous::receive_message(sid).unwrap();
@@ -57,6 +60,7 @@ fn main() -> ! {
             Some(AppOp::Rawkeys) => xous::msg_scalar_unpack!(msg, k1, k2, k3, k4, {
                 for key in keys::decode_rawkeys([k1, k2, k3, k4]) {
                     if app.on_key(key) == app::Action::Leave {
+                        pump.stop();
                         kit::leave(app.screen());
                     }
                 }
@@ -64,13 +68,26 @@ fn main() -> ! {
             }),
             Some(AppOp::FocusChange) => xous::msg_scalar_unpack!(msg, code, _, _, _, {
                 app.screen().invalidate();
-                if let gam::FocusState::Foreground = kit::focus_state(code) {
+                foreground = matches!(kit::focus_state(code), gam::FocusState::Foreground);
+                if foreground {
                     app.on_foreground();
+                    app.draw();
                 }
             }),
+            Some(AppOp::Tick) => {
+                app.on_tick();
+                pump::ack(&msg);
+            }
             Some(AppOp::Quit) => break,
             None => log::warn!("unknown opcode {:?}", msg.body.id()),
         }
+        // The pump ticks only while the glass moves and somebody can see it.
+        if foreground && app.animating() {
+            pump.run();
+        } else {
+            pump.stop();
+        }
     }
+    pump.quit();
     kit::shutdown(&xns, sid)
 }

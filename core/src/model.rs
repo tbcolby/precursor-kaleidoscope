@@ -1,300 +1,293 @@
-//! Menu / viewer / gallery state machine. The shell maps GAM keys to
-//! [`Key`], supplies randomness when asked ([`Outcome::NewSeed`]), and draws
-//! the segments from [`Model::figure`].
+//! What the keys do. The shell maps GAM keys to [`Key`], supplies randomness
+//! when asked ([`Outcome::NewNumber`]) and today's date, and shows [`Model::render`].
 
+use precursor_appkit_core::entropy::{below, SimRng};
 use precursor_appkit_core::keys::Key;
-use precursor_appkit_core::layout::ListState;
 
-use crate::mirror::{self, Seg, MAX_FOLDS, MIN_FOLDS};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Screen {
-    Menu,
-    Viewing,
-    Gallery,
-}
+use crate::glass::{Glass, Mirrors, MAX_FOLDS, MAX_PIECES, MIN_FOLDS, MIN_PIECES};
+use crate::raster::Raster;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Field {
-    Folds,
-    Shapes,
-    Seed,
-    Generate,
-    Random,
-    Gallery,
+pub enum View {
+    /// Looking into the tube.
+    Looking,
+    /// Twelve patterns side by side.
+    Shelf,
 }
-
-const FIELDS: [Field; 6] = [Field::Folds, Field::Shapes, Field::Seed, Field::Generate, Field::Random, Field::Gallery];
-
-pub const MIN_SHAPES: usize = 3;
-pub const MAX_SHAPES: usize = 40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Stay,
     Leave,
-    /// The shell should call [`Model::reseed`] with fresh randomness.
-    NewSeed,
+    /// The shell should call [`Model::shake`] with a fresh random number.
+    NewNumber,
 }
 
-pub struct Preset {
+/// Everything that makes a pattern, apart from the time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pattern {
+    pub number: u32,
+    pub mirrors: Mirrors,
+    pub pieces: usize,
+}
+
+impl Pattern {
+    /// The pattern that belongs to a number: the same on every device.
+    pub fn of(number: u32) -> Self {
+        let mut rng = SimRng::new(number ^ 0x6b61_6c65);
+        let mut draw = |n: u32| below(&mut rng, n).unwrap_or(0);
+        let mirrors = match draw(16) {
+            0 => Mirrors::Triangle,
+            1 | 2 => Mirrors::Square,
+            3 => Mirrors::Hexagon,
+            n => Mirrors::Star([5, 6, 6, 6, 7, 7, 8, 8, 8, 9, 10, 12][n as usize - 4]),
+        };
+        let pieces = if matches!(mirrors, Mirrors::Star(_)) { 7 + draw(6) } else { 4 + draw(3) };
+        Self { number, mirrors, pieces: pieces as usize }
+    }
+}
+
+pub struct Named {
     pub name: &'static str,
-    pub folds: i32,
-    pub shapes: usize,
-    pub seed: u32,
+    pub pattern: Pattern,
 }
 
-pub const PRESETS: &[Preset] = &[
-    Preset { name: "Snowflake", folds: 6, shapes: 12, seed: 42 },
-    Preset { name: "Crystal", folds: 8, shapes: 8, seed: 137 },
-    Preset { name: "Mandala", folds: 12, shapes: 15, seed: 256 },
-    Preset { name: "Butterfly", folds: 4, shapes: 10, seed: 777 },
-    Preset { name: "Star Burst", folds: 5, shapes: 8, seed: 1001 },
-    Preset { name: "Web", folds: 8, shapes: 20, seed: 3141 },
-    Preset { name: "Cathedral", folds: 6, shapes: 18, seed: 2718 },
-    Preset { name: "Quilt", folds: 4, shapes: 25, seed: 1618 },
-    Preset { name: "Frost", folds: 6, shapes: 6, seed: 9999 },
-    Preset { name: "Chaos", folds: 3, shapes: 30, seed: 65535 },
-];
+const fn named(name: &'static str, mirrors: Mirrors, pieces: usize, number: u32) -> Named {
+    Named { name, pattern: Pattern { number, mirrors, pieces } }
+}
 
-/// (folds, shapes, seed, width, height)
-type CacheKey = (i32, usize, u32, i32, i32);
+/// The shelf, after today's pattern.
+pub const SHELF: [Named; 11] = [
+    named("Snowflake", Mirrors::Star(6), 12, 42),
+    named("Crystal", Mirrors::Star(8), 8, 137),
+    named("Mandala", Mirrors::Star(12), 12, 256),
+    named("Butterfly", Mirrors::Star(4), 10, 777),
+    named("Star burst", Mirrors::Star(5), 8, 1001),
+    named("Quilt", Mirrors::Square, 5, 1618),
+    named("Cathedral", Mirrors::Star(16), 9, 2718),
+    named("Honeycomb", Mirrors::Hexagon, 5, 9999),
+    named("Tent", Mirrors::Star(3), 9, 65535),
+    named("Tiles", Mirrors::Triangle, 6, 3141),
+    named("Rosette", Mirrors::Star(9), 7, 55),
+];
+/// Patterns on the shelf, three to a row.
+pub const ON_SHELF: usize = SHELF.len() + 1;
+pub const SHELF_COLUMNS: usize = 3;
+
+/// Frames without a key before the words go, and before the glass comes to rest.
+const QUIET: u32 = 40;
+const REST: u32 = 3000;
+/// Time steps for one press of an arrow, and what a shake adds to the first frames.
+const BY_HAND: u32 = 6;
+const SHAKEN: u32 = 4;
+/// As many figures as always fit a number.
+const FIGURES: usize = 9;
 
 pub struct Model {
-    pub screen: Screen,
-    pub menu: ListState,
-    pub gallery: ListState,
-    pub folds: i32,
-    pub shapes: usize,
-    pub seed: u32,
-    visible: usize,
-    cache: Option<(CacheKey, Vec<Seg>)>,
-}
-
-impl Default for Model {
-    fn default() -> Self { Self::new() }
+    pub view: View,
+    pub pattern: Pattern,
+    /// Where the glass is.
+    pub time: u32,
+    /// Stopped by hand.
+    pub held: bool,
+    pub shelf: usize,
+    /// Today as year, month and day; 0 if the clock isn't set.
+    today: u32,
+    /// Figures typed so far.
+    typed: String,
+    rush: u32,
+    quiet: u32,
+    glass: Glass,
+    tint: Raster,
 }
 
 impl Model {
-    pub fn new() -> Self {
+    /// Opens on today's pattern. `today` is `(year, month, day)`, if known.
+    pub fn new(today: Option<(i32, u32, u32)>) -> Self {
+        let today = today.map_or(0, |(y, m, d)| y.max(0) as u32 * 10_000 + m * 100 + d);
+        let pattern = if today == 0 { SHELF[0].pattern } else { Pattern::of(today) };
         Self {
-            screen: Screen::Menu,
-            menu: ListState::default(),
-            gallery: ListState::default(),
-            folds: 6,
-            shapes: 12,
-            seed: 42,
-            visible: 8,
-            cache: None,
+            view: View::Looking,
+            glass: Glass::new(pattern.number, pattern.pieces, pattern.mirrors),
+            pattern,
+            time: 0,
+            held: false,
+            shelf: 0,
+            today,
+            typed: String::new(),
+            rush: 0,
+            quiet: 0,
+            tint: Raster::default(),
         }
     }
 
-    /// Rows the current list can show (set by the shell after drawing).
-    pub fn set_visible(&mut self, rows: usize) { self.visible = rows.max(1); }
-
-    pub fn menu_labels(&self) -> Vec<String> {
-        vec![
-            format!("Folds: {}", self.folds),
-            format!("Pieces: {}", self.shapes),
-            format!("Pattern: {}", self.seed),
-            "Look inside".to_string(),
-            "Shake it".to_string(),
-            "Gallery".to_string(),
-        ]
+    pub fn on_shelf(&self, i: usize) -> Pattern {
+        match i.checked_sub(1) {
+            Some(i) => SHELF[i % SHELF.len()].pattern,
+            None if self.today == 0 => Pattern::of(1),
+            None => Pattern::of(self.today),
+        }
     }
 
-    pub fn gallery_labels(&self) -> Vec<String> {
-        PRESETS.iter().map(|p| p.name.to_string()).collect()
+    pub fn shelf_name(&self, i: usize) -> &'static str {
+        match i.checked_sub(1) {
+            Some(i) => SHELF[i % SHELF.len()].name,
+            None if self.today == 0 => "Number one",
+            None => "Today",
+        }
     }
 
-    pub fn title(&self) -> String { format!("{} folds, {} pieces · #{}", self.folds, self.shapes, self.seed) }
+    /// "Today", "Snowflake", or the number.
+    pub fn title(&self) -> String {
+        if !self.typed.is_empty() {
+            return format!("Number {}_", self.typed);
+        }
+        match (0..ON_SHELF).find(|&i| self.on_shelf(i) == self.pattern) {
+            Some(0) if self.today != 0 => "Today's pattern".into(),
+            Some(i) => self.shelf_name(i).into(),
+            None => format!("Number {}", self.pattern.number),
+        }
+    }
 
-    /// Use a fresh seed (from the TRNG) and regenerate.
-    pub fn reseed(&mut self, seed: u32) { self.seed = seed; }
+    pub fn about(&self) -> String {
+        let how = match self.pattern.mirrors {
+            Mirrors::Star(n) => format!("{n} points"),
+            Mirrors::Triangle => "three mirrors".into(),
+            Mirrors::Square => "a square of mirrors".into(),
+            Mirrors::Hexagon => "a narrow wedge".into(),
+        };
+        format!("{how}, {} pieces", self.pattern.pieces)
+    }
 
-    fn adjust_folds(&mut self, d: i32) { self.folds = (self.folds + d).clamp(MIN_FOLDS, MAX_FOLDS); }
+    pub fn typing(&self) -> bool { !self.typed.is_empty() }
+
+    /// Show the words along the bottom? They go when nobody has pressed a key for a while.
+    pub fn words(&self) -> bool { self.held || self.quiet < QUIET }
+
+    pub fn animating(&self) -> bool { self.view == View::Looking && !self.held && self.quiet < REST }
+
+    pub fn tick(&mut self) {
+        self.quiet = self.quiet.saturating_add(1);
+        self.time = self.time.wrapping_add(1 + self.rush);
+        self.rush = self.rush * 3 / 4;
+    }
+
+    /// The glass as it is now.
+    pub fn render(&mut self, out: &mut Raster) {
+        if (self.tint.width(), self.tint.height()) != (out.width(), out.height()) {
+            self.tint = Raster::new(out.width(), out.height());
+        }
+        self.glass.draw(self.pattern.mirrors, self.time, out, &mut self.tint);
+    }
+
+    /// Pattern `i` of the shelf, small.
+    pub fn render_shelf(&self, i: usize, out: &mut Raster) {
+        let p = self.on_shelf(i);
+        let mut tint = Raster::new(out.width(), out.height());
+        Glass::new(p.number, p.pieces, p.mirrors).draw(p.mirrors, 0, out, &mut tint);
+    }
+
+    fn show(&mut self, pattern: Pattern) {
+        self.pattern = pattern;
+        self.time = 0;
+        self.cut();
+    }
+
+    /// New pieces for the pattern as it is set now.
+    fn cut(&mut self) {
+        let p = self.pattern;
+        self.glass = Glass::new(p.number, p.pieces, p.mirrors);
+    }
+
+    /// Shake the tube: another number, and the glass settles.
+    pub fn shake(&mut self, random: u32) {
+        self.show(Pattern::of(random % 1_000_000));
+        self.rush = SHAKEN;
+        self.held = false;
+    }
+
+    fn step_mirrors(&mut self, d: i32) {
+        self.pattern.mirrors = match self.pattern.mirrors {
+            Mirrors::Star(n) => Mirrors::Star((n + d).clamp(MIN_FOLDS, MAX_FOLDS)),
+            m => {
+                let all = [Mirrors::Triangle, Mirrors::Square, Mirrors::Hexagon];
+                let at = all.iter().position(|&a| a == m).unwrap_or(0) as i32;
+                all[(at + d).rem_euclid(3) as usize]
+            }
+        };
+        self.cut();
+    }
 
     pub fn on_key(&mut self, key: Key) -> Outcome {
-        match self.screen {
-            Screen::Menu => return self.menu_key(key),
-            Screen::Viewing => match key {
-                Key::Up => self.adjust_folds(1),
-                Key::Down => self.adjust_folds(-1),
-                Key::Right => self.seed = self.seed.wrapping_add(1),
-                Key::Left => self.seed = self.seed.wrapping_sub(1),
-                Key::Char(' ') | Key::F(1) | Key::Char('r') | Key::Char('R') => return Outcome::NewSeed,
-                Key::Enter => self.screen = Screen::Menu,
-                k if k.is_back() => self.screen = Screen::Menu,
-                _ => {}
-            },
-            Screen::Gallery => match key {
-                Key::Up => self.gallery.step_wrapping(-1, PRESETS.len(), self.visible),
-                Key::Down => self.gallery.step_wrapping(1, PRESETS.len(), self.visible),
-                Key::Enter => {
-                    let p = &PRESETS[self.gallery.selected];
-                    self.folds = p.folds;
-                    self.shapes = p.shapes;
-                    self.seed = p.seed;
-                    self.screen = Screen::Viewing;
-                }
-                Key::Left => self.screen = Screen::Menu,
-                k if k.is_back() => self.screen = Screen::Menu,
-                _ => {}
-            },
+        let asleep = !self.held && self.quiet >= REST;
+        self.quiet = 0;
+        match self.view {
+            View::Looking => self.looking(key, asleep),
+            View::Shelf => self.browsing(key),
         }
-        Outcome::Stay
     }
 
-    fn menu_key(&mut self, key: Key) -> Outcome {
-        let field = FIELDS[self.menu.selected];
-        match key {
-            Key::Up => self.menu.step_wrapping(-1, FIELDS.len(), self.visible),
-            Key::Down => self.menu.step_wrapping(1, FIELDS.len(), self.visible),
-            Key::Left | Key::Right => {
-                let d = if key == Key::Right { 1 } else { -1 };
-                match field {
-                    Field::Folds => self.adjust_folds(d),
-                    Field::Shapes => {
-                        self.shapes = (self.shapes as i32 + d).clamp(MIN_SHAPES as i32, MAX_SHAPES as i32) as usize
-                    }
-                    Field::Seed => self.seed = self.seed.wrapping_add_signed(d),
-                    _ => {}
+    fn looking(&mut self, key: Key, asleep: bool) -> Outcome {
+        if self.typing() {
+            match key {
+                Key::Char(c @ '0'..='9') if self.typed.len() < FIGURES => self.typed.push(c),
+                Key::Char('0'..='9') => {}
+                Key::Backspace => drop(self.typed.pop()),
+                Key::Enter => {
+                    let n = self.typed.parse().unwrap_or(0);
+                    self.typed.clear();
+                    self.show(Pattern::of(n));
+                    self.rush = SHAKEN;
+                    self.held = false;
                 }
+                _ => self.typed.clear(),
             }
-            Key::Enter => match field {
-                // Enter on a number looks inside too: a row that ignores Enter feels broken.
-                Field::Generate | Field::Folds | Field::Shapes | Field::Seed => self.screen = Screen::Viewing,
-                Field::Random => {
-                    self.screen = Screen::Viewing;
-                    return Outcome::NewSeed;
-                }
-                Field::Gallery => self.screen = Screen::Gallery,
-            },
-            k if k.is_back() => return Outcome::Leave,
+            return Outcome::Stay;
+        }
+        match key {
+            Key::Up => self.step_mirrors(1),
+            Key::Down => self.step_mirrors(-1),
+            Key::Right => self.time = self.time.wrapping_add(BY_HAND),
+            Key::Left => self.time = self.time.wrapping_sub(BY_HAND),
+            Key::Char(' ' | 'r' | 'R') | Key::F(1) => return Outcome::NewNumber,
+            // At rest it only wakes up.
+            Key::Enter => self.held = !self.held && !asleep,
+            Key::Char('m' | 'M') => {
+                let tiled = !matches!(self.pattern.mirrors, Mirrors::Star(_));
+                self.pattern.mirrors = if tiled { Mirrors::Star(6) } else { Mirrors::Square };
+                self.pattern.pieces = if tiled { 9 } else { 5 };
+                self.cut();
+            }
+            Key::Char('.' | '>' | '+') => {
+                self.pattern.pieces = (self.pattern.pieces + 1).min(MAX_PIECES);
+                self.cut();
+            }
+            Key::Char(',' | '<' | '-') => {
+                self.pattern.pieces = (self.pattern.pieces - 1).max(MIN_PIECES);
+                self.cut();
+            }
+            Key::Char(c @ '0'..='9') => self.typed.push(c),
+            k if k.is_back() => self.view = View::Shelf,
             _ => {}
         }
         Outcome::Stay
     }
 
-    /// Segments for the current settings in a `w` x `h` area (origin at its
-    /// top-left), cached until a setting or the size changes.
-    pub fn figure(&mut self, w: i32, h: i32) -> &[Seg] {
-        // the gallery shows the highlighted preset
-        let (folds, shapes, seed) = match self.screen {
-            Screen::Gallery => {
-                let p = &PRESETS[self.gallery.selected];
-                (p.folds, p.shapes, p.seed)
+    fn browsing(&mut self, key: Key) -> Outcome {
+        let step = |d: usize| (self.shelf + d) % ON_SHELF;
+        match key {
+            Key::Right => self.shelf = step(1),
+            Key::Left => self.shelf = step(ON_SHELF - 1),
+            Key::Down => self.shelf = step(SHELF_COLUMNS),
+            Key::Up => self.shelf = step(ON_SHELF - SHELF_COLUMNS),
+            Key::Enter | Key::Char(' ') => {
+                self.show(self.on_shelf(self.shelf));
+                self.held = false;
+                self.view = View::Looking;
             }
-            _ => (self.folds, self.shapes, self.seed),
-        };
-        let key = (folds, shapes, seed, w, h);
-        if self.cache.as_ref().map(|c| c.0) != Some(key) {
-            let center = (w / 2, h / 2);
-            let radius = (w.min(h) / 2 - 4).max(8);
-            let wedge = mirror::generate_seed(seed, (0, 0), radius, shapes, folds);
-            // a quarter turn, so a mirror stands upright and odd folds look level
-            let up = |p: mirror::Pt| (center.0 + p.1, center.1 - p.0);
-            let segs = mirror::kaleidoscope(&wedge, (0, 0), folds);
-            self.cache = Some((key, segs.into_iter().map(|(a, b)| (up(a), up(b))).filter(|s| s.0 != s.1).collect()));
+            k if k.is_back() => return Outcome::Leave,
+            _ => {}
         }
-        &self.cache.as_ref().expect("just filled").1
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn menu_adjusts_and_clamps() {
-        let mut m = Model::new();
-        for _ in 0..30 {
-            m.on_key(Key::Right);
-        }
-        assert_eq!(m.folds, MAX_FOLDS);
-        for _ in 0..30 {
-            m.on_key(Key::Left);
-        }
-        assert_eq!(m.folds, MIN_FOLDS);
-        m.on_key(Key::Down);
-        for _ in 0..60 {
-            m.on_key(Key::Right);
-        }
-        assert_eq!(m.shapes, MAX_SHAPES);
-        m.on_key(Key::Down);
-        m.on_key(Key::Left);
-        assert_eq!(m.seed, 41);
-    }
-
-    #[test]
-    fn menu_wraps_and_back_leaves_only_from_the_menu() {
-        let mut m = Model::new();
-        m.on_key(Key::Up);
-        assert_eq!(FIELDS[m.menu.selected], Field::Gallery);
-        m.on_key(Key::Enter);
-        assert_eq!(m.screen, Screen::Gallery);
-        assert_eq!(m.on_key(Key::Backspace), Outcome::Stay);
-        assert_eq!(m.screen, Screen::Menu);
-        assert_eq!(m.on_key(Key::F(4)), Outcome::Leave);
-    }
-
-    #[test]
-    fn enter_does_something_on_every_menu_row() {
-        for row in 0..FIELDS.len() {
-            let mut m = Model::new();
-            m.menu.selected = row;
-            m.on_key(Key::Enter);
-            assert_ne!(m.screen, Screen::Menu, "row {row}");
-        }
-    }
-
-    #[test]
-    fn random_asks_for_a_seed_and_shows_the_pattern() {
-        let mut m = Model::new();
-        m.menu.selected = 4;
-        assert_eq!(m.on_key(Key::Enter), Outcome::NewSeed);
-        assert_eq!(m.screen, Screen::Viewing);
-        m.reseed(777);
-        assert_eq!(m.seed, 777);
-        assert_eq!(m.on_key(Key::Char('r')), Outcome::NewSeed);
-    }
-
-    #[test]
-    fn viewer_changes_folds_and_seed_in_place() {
-        let mut m = Model::new();
-        m.screen = Screen::Viewing;
-        m.on_key(Key::Up);
-        assert_eq!(m.folds, 7);
-        m.on_key(Key::Right);
-        assert_eq!(m.seed, 43);
-        let a = m.figure(300, 300).to_vec();
-        m.on_key(Key::Down);
-        assert_ne!(a, m.figure(300, 300));
-        assert_eq!(m.on_key(Key::Backspace), Outcome::Stay);
-        assert_eq!(m.screen, Screen::Menu);
-    }
-
-    #[test]
-    fn gallery_preset_loads_its_settings() {
-        let mut m = Model::new();
-        m.screen = Screen::Gallery;
-        m.on_key(Key::Down);
-        m.on_key(Key::Enter);
-        assert_eq!((m.folds, m.shapes, m.seed), (8, 8, 137));
-        assert_eq!(m.screen, Screen::Viewing);
-    }
-
-    #[test]
-    fn figure_fits_the_area() {
-        let mut m = Model::new();
-        let (w, h) = (336, 440);
-        let segs = m.figure(w, h).to_vec();
-        assert!(segs.len() > 24 * 12);
-        assert!(segs.iter().any(|s| s.0 == (168, 220 - 164)), "a point straight up at the rim");
-        for (a, b) in segs {
-            for p in [a, b] {
-                assert!(p.0 >= 0 && p.0 < w && p.1 >= 0 && p.1 < h, "{p:?}");
-            }
-        }
+        Outcome::Stay
     }
 }

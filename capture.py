@@ -16,22 +16,15 @@ def run(ctl, outdir) -> int:
         if not ctl.try_screenshot(os.path.join(outdir, name)):
             failures += 1
 
-    shot("01_menu.png")
-    ctl.timed_key("Down", after=0.5)
-    ctl.timed_key("Down", after=0.5)
-    ctl.timed_key("Down", after=0.5)    # [ Generate ]
-    ctl.inject_line("")
-    ctl.sleep(2.0)
-    shot("02_snowflake.png")
-    ctl.timed_key("Up", after=1.5)      # 7 folds
-    shot("03_seven_fold.png")
-    ctl.inject_key("r")                 # random seed from the TRNG
+    shot("01_opening.png")
+    ctl.timed_key("Up", after=1.5)      # one point more
+    shot("02_more_points.png")
+    ctl.inject_key("r")                 # shake, with a number from the TRNG
+    ctl.sleep(3.0)
+    shot("03_shaken.png")
+    ctl.inject_key("m")                 # closed mirrors
     ctl.sleep(1.5)
-    shot("04_random.png")
-    ctl.timed_key("BackSpace", after=1.0)
-    ctl.timed_key("Down", after=0.5)
-    ctl.timed_key("Down", after=0.5)    # [ Gallery ]
-    ctl.inject_line("")
-    ctl.sleep(1.0)
-    shot("05_gallery.png")
+    shot("04_tiles.png")
+    ctl.timed_key("BackSpace", after=1.5)
+    shot("05_shelf.png")
     return failures

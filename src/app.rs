@@ -1,11 +1,22 @@
-//! Keys -> core, and drawing: a settings menu, a preset gallery and the
-//! pattern as batched, clipped line segments.
+//! Keys -> core, and drawing: the glass over the whole screen, words along the
+//! bottom while somebody is there to read them, and the shelf.
 
-use gam::GlyphStyle;
-use kaleidoscope_core::model::{Model, Outcome, Screen as View};
+use gam::menu::Point;
+use gam::{GlyphStyle, PixelColor};
+use kaleidoscope_core::glass::Mirrors;
+use kaleidoscope_core::model::{Model, Outcome, View, ON_SHELF, SHELF_COLUMNS};
+use kaleidoscope_core::raster::Raster;
+use precursor_appkit::date::Date;
 use precursor_appkit::keys::Key;
 use precursor_appkit::rng::Trng;
-use precursor_appkit::screen::Screen;
+use precursor_appkit::screen::{Screen, MARGIN};
+
+/// Height of the words along the bottom.
+const WORDS: isize = 60;
+/// Room for a name under each pattern on the shelf.
+const NAME: isize = 16;
+/// Milliseconds between two frames, on top of the 200 or so that one takes.
+pub const FRAME_MS: usize = 250;
 
 #[derive(PartialEq, Eq)]
 pub enum Action {
@@ -17,96 +28,127 @@ pub struct App {
     screen: Screen,
     trng: Trng,
     model: Model,
-    status: String,
+    picture: Raster,
+    /// The patterns on the shelf, drawn once.
+    shelf: Vec<Raster>,
+    status: &'static str,
+}
+
+fn today() -> Option<(i32, u32, u32)> {
+    let ms = llio::LocalTime::new().get_local_time_ms()?;
+    let d = Date::from_epoch_ms(ms);
+    Some((d.year as i32, d.month as u32, d.day as u32))
 }
 
 impl App {
     pub fn new(screen: Screen, trng: Trng) -> Self {
-        Self { screen, trng, model: Model::new(), status: String::new() }
+        let size = screen.size();
+        let picture = Raster::new(size.x as usize, size.y as usize);
+        Self { screen, trng, model: Model::new(today()), picture, shelf: Vec::new(), status: "" }
     }
 
     pub fn screen(&self) -> &Screen { &self.screen }
 
+    /// The pump runs only while the glass moves.
+    pub fn animating(&self) -> bool { self.model.animating() }
+
+    pub fn on_tick(&mut self) {
+        if self.animating() {
+            self.model.tick();
+            self.draw();
+        }
+    }
+
     pub fn on_key(&mut self, key: Key) -> Action {
-        self.status.clear();
+        self.status = "";
         match self.model.on_key(key) {
             Outcome::Leave => return Action::Leave,
-            Outcome::NewSeed => match self.trng.try_u32() {
-                Ok(s) => self.model.reseed(s),
-                Err(_) => self.status = "No random numbers just now: same pattern.".to_string(),
+            Outcome::NewNumber => match self.trng.try_u32() {
+                Ok(n) => self.model.shake(n),
+                Err(_) => self.status = "It won't shake just now. Try again.",
             },
             Outcome::Stay => {}
         }
         Action::Stay
     }
 
-    pub fn on_foreground(&mut self) {
-        self.screen.refresh_size();
-        self.draw();
-    }
+    pub fn on_foreground(&mut self) { self.screen.refresh_size(); }
 
     pub fn draw(&mut self) {
         self.screen.clear();
-        match self.model.screen {
-            View::Menu => self.draw_menu(),
-            View::Viewing => self.draw_viewing(),
-            View::Gallery => self.draw_gallery(),
+        match self.model.view {
+            View::Looking => self.draw_looking(),
+            View::Shelf => self.draw_shelf(),
         }
         self.screen.flush();
     }
 
-    fn draw_menu(&mut self) {
-        let top = self.screen.header("Kaleidoscope");
-        let bottom = self.screen.footer("↑↓ choose · ←→ change · ⏎ go · Backspace leave");
-        let labels = self.model.menu_labels();
-        let end = self.list_bottom(top, bottom, labels.len());
-        let rows = self.screen.list(top, end, &labels, &self.model.menu);
-        self.model.set_visible(rows);
-        self.draw_figure(end + 6, bottom);
-        if !self.status.is_empty() {
-            self.screen.text(end + 4, GlyphStyle::Small, &self.status);
+    fn put(&self, r: &Raster, at: Point, rows: usize) {
+        for y in 0..rows.min(r.height()) {
+            let row = at.y + y as isize;
+            let run = |(x, n): (usize, usize)| {
+                (Point::new(at.x + x as isize, row), Point::new(at.x + (x + n) as isize - 1, row))
+            };
+            self.screen.fill_rects(r.runs(y).map(run), PixelColor::Dark);
         }
     }
 
-    fn draw_gallery(&mut self) {
-        let top = self.screen.header("Gallery");
-        let bottom = self.screen.footer("↑↓ choose · ⏎ show · Backspace back");
-        let labels = self.model.gallery_labels();
-        let end = self.list_bottom(top, bottom, labels.len());
-        let rows = self.screen.list(top, end, &labels, &self.model.gallery);
-        self.model.set_visible(rows);
-        self.draw_figure(end + 6, bottom);
-    }
-
-    fn draw_viewing(&mut self) {
-        let ((_, top), (_, bottom)) = self.screen.content_area();
-        self.draw_figure(top as isize, bottom as isize);
-        self.screen.header(&self.model.title());
-        let hint = if self.status.is_empty() {
-            "↑↓ folds · ←→ turn · Space shake · Backspace"
-        } else {
-            &self.status
+    fn draw_looking(&mut self) {
+        self.model.render(&mut self.picture);
+        let size = self.screen.size();
+        if !self.model.words() {
+            return self.put(&self.picture, Point::new(0, 0), size.y as usize);
+        }
+        let top = size.y - WORDS;
+        self.put(&self.picture, Point::new(0, 0), top as usize);
+        self.screen.line(Point::new(0, top), Point::new(size.x - 1, top));
+        let line = |y: isize, style, text: &str| {
+            self.screen.text_in(Point::new(MARGIN, top + y), Point::new(size.x - MARGIN, top + y + 18), style, text);
         };
-        self.screen.footer(hint);
-    }
-
-    /// Lists take the rows they need, and the pattern gets the rest.
-    fn list_bottom(&self, top: isize, bottom: isize, rows: usize) -> isize {
-        (top + rows as isize * (self.screen.line_height(GlyphStyle::Regular) + 4)).min(bottom)
-    }
-
-    /// The current pattern, fitted between rows `top` and `bottom`.
-    fn draw_figure(&mut self, top: isize, bottom: isize) {
-        let w = self.screen.size().x as i32;
-        let (dy, h) = (top as i32, (bottom - top) as i32);
-        if h < 60 {
+        self.screen.text_in(Point::new(MARGIN, top + 4), Point::new(170, top + 22), GlyphStyle::Bold, &self.model.title());
+        if self.model.typing() {
+            line(25, GlyphStyle::Small, "Every number has its own pattern. Try a birthday.");
+            line(42, GlyphStyle::Small, "⏎ show it · Backspace erase");
             return;
         }
-        let segs = self.model.figure(w, h);
-        self.screen.lines(
-            segs.iter().map(|&((x0, y0), (x1, y1))| ((x0, y0 + dy), (x1, y1 + dy))),
-            ((0, dy), (w - 1, dy + h - 1)),
-            1,
-        );
+        self.screen.text_right(Point::new(size.x - MARGIN, top + 6), 160, GlyphStyle::Small, &self.model.about());
+        let arrows = match self.model.pattern.mirrors {
+            Mirrors::Star(_) => "↑↓ points",
+            _ => "↑↓ mirrors",
+        };
+        let hold = if self.model.held { "⏎ let go" } else { "⏎ hold" };
+        let first = format!("space shake · {arrows} · ←→ turn · {hold} · m tiles");
+        line(25, GlyphStyle::Small, if self.status.is_empty() { &first } else { self.status });
+        line(42, GlyphStyle::Small, ", . pieces · type any number · Backspace the shelf");
+    }
+
+    fn draw_shelf(&mut self) {
+        let top = self.screen.header("The shelf");
+        let bottom = self.screen.footer("arrows choose · ⏎ look inside · Backspace leave");
+        let (cols, rows) = (SHELF_COLUMNS as isize, ON_SHELF.div_ceil(SHELF_COLUMNS) as isize);
+        let cell = Point::new(self.screen.size().x / cols, (bottom - top) / rows);
+        let (w, h) = ((cell.x - 12) as usize, (cell.y - NAME - 8) as usize);
+        if self.shelf.len() != ON_SHELF {
+            self.shelf = (0..ON_SHELF)
+                .map(|i| {
+                    let mut r = Raster::new(w, h);
+                    self.model.render_shelf(i, &mut r);
+                    r
+                })
+                .collect();
+        }
+        for (i, r) in self.shelf.iter().enumerate() {
+            let at = Point::new(i as isize % cols * cell.x + 6, top + i as isize / cols * cell.y + 5);
+            self.put(r, at, h);
+            let end = Point::new(at.x + w as isize - 1, at.y + h as isize - 1);
+            let (a, b, width) = if i == self.model.shelf {
+                (Point::new(at.x - 4, at.y - 4), Point::new(end.x + 4, end.y + 4), 3)
+            } else {
+                (Point::new(at.x - 1, at.y - 1), Point::new(end.x + 1, end.y + 1), 1)
+            };
+            self.screen.frame(a, b, width);
+            let name = Point::new(at.x, end.y + 5);
+            self.screen.text_centered(name, Point::new(end.x, name.y + 13), GlyphStyle::Small, self.model.shelf_name(i));
+        }
     }
 }
