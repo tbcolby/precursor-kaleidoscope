@@ -34,7 +34,9 @@ pub struct Pattern {
 impl Pattern {
     /// The pattern that belongs to a number: the same on every device.
     pub fn of(number: u32) -> Self {
-        let mut rng = SimRng::new(number ^ 0x6b61_6c65);
+        // Mixed well, or tomorrow's pattern would look like today's.
+        let mixed = (number ^ 0x6b61_6c65).wrapping_mul(0x9e37_79b1);
+        let mut rng = SimRng::new((mixed ^ mixed >> 15).wrapping_mul(0x85eb_ca77));
         let mut draw = |n: u32| below(&mut rng, n).unwrap_or(0);
         let mirrors = match draw(16) {
             0 => Mirrors::Triangle,

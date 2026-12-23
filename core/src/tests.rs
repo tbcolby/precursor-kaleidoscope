@@ -169,3 +169,10 @@ fn left_alone_the_words_go_and_later_the_glass_rests() {
     m.on_key(Key::Enter);
     assert!(m.animating() && m.words() && !m.held, "a key wakes it");
 }
+
+#[test]
+fn neighbouring_days_look_different() {
+    let kinds: Vec<_> = (20261201..20261231).map(|n| Pattern::of(n).mirrors).collect();
+    let same = kinds.windows(2).filter(|w| w[0] == w[1]).count();
+    assert!(same < 12, "{same} of 29");
+}
